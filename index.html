@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Slow-Mo GO!</title>
+<style>
+  body{margin:0;background:#000;color:#0f0;font-family:system-ui;overflow:hidden}
+  video{width:100vw;height:100vh;object-fit:cover}
+  #msg{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);font-size:48px;font-weight:900;
+       text-align:center;background:rgba(0,0,0,0.75);padding:30px 60px;border-radius:30px;z-index:10; cursor:pointer;}
+</style>
+</head>
+<body>
+
+<video id="v" playsinline muted></video>
+<div id="msg">Tap anywhere to start</div>
+
+<script>
+// Use a function to generate the beep using Web Audio API instead of the <audio> tag
+let audioContext;
+
+function playBeep() {
+    if (!audioContext) return; // Should be initialized after tap
+
+    // Create an oscillator (sine wave for simple beep)
+    const oscillator = audioContext.createOscillator();
+    const gainNode = audioContext.createGain();
+
+    oscillator.connect(gainNode);
+    gainNode.connect(audioContext.destination);
+
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(800, audioContext.currentTime); // Beep frequency
+
+    // Play sound for a short duration
+    gainNode.gain.setValueAtTime(1, audioContext.currentTime);
+    oscillator.start(audioContext.currentTime);
+    gainNode.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.1); // Fade out
+    oscillator.stop(audioContext.currentTime + 0.1); // Stop after 0.1 seconds
+}
+
+
+const v = document.getElementById('v');
+const msg = document.getElementById('msg');
+let stream, rec, blobs = [];
+
+// Function to handle the initial setup after a user tap
+function initializeApp() {
+    // Initialize the AudioContext securely upon the first user interaction
+    if (!audioContext) {
+        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    
+    // Resume context if it was suspended by iOS power saving features
+    if (audioContext.state === 'suspended') {
+        audioContext.resume();
+    }
+
+    // Proceed with camera and mic setup
+    navigator.mediaDevices.getUserMedia({
+      video: { facingMode:"environment", width:{ideal:1920}, height:{ideal:1080}, frameRate:{ideal:240} },
+      audio: true
+    }).then(s => {
+      stream = s;
+      v.srcObject = stream;
+      startListening();
+    }).catch(e => msg.innerHTML = "Camera/mic error");
+}
+
+// Add event listener for the first user tap
+msg.addEventListener('click', function _listener() {
+    initializeApp();
+    msg.removeEventListener('click', _listener); // Remove listener after first tap
+});
+
+const recognition = new (window.SpeechRecognition || window.webkitSpeechRecognition)();
+recognition.lang = 'en-US';
+recognition.continuous = false;
+recognition.interimResults = false;
+recognition.maxAlternatives = 1;
+
+function startListening() {
+  msg.innerHTML = "Listening...<br>Say “GO”";
+  recognition.start();
+}
+
+recognition.onresult = e => {
+  // Accessing the transcript correctly from the SpeechRecognition event object
+  // The original code had e.results[0][0].transcript which seems standard, using just .transcript below for compatibility
+  const said = e.results[0][0].transcript.toLowerCase(); 
+
+  if (said.includes('go') || said.includes('go!') || said === 'go') {
+    playBeep(); // Call the new Web Audio API function
+    msg.innerHTML = "RECORDING 240fps...<br>9 seconds";
+    recordSlowMo();
+  } else {
+    setTimeout(startListening, 200);
+  }
+};
+
+recognition.onerror = recognition.onend = () => {
+  setTimeout(startListening, 300);
+};
+
+async function recordSlowMo() {
+  blobs = [];
+  rec = new MediaRecorder(stream, {mimeType:'video/mp4'});
+  rec.ondataavailable = e => e.data.size && blobs.push(e.data);
+  rec.start();
+  await new Promise(r => setTimeout(r, 9000));
+  rec.stop();
+
+  rec.onstop = () => {
+    const blob = new Blob(blobs, {type:'video/mp4'});
+    const url = URL.createObjectURL(blob);
+    v.srcObject = null;
+    v.src = url;
+    v.playbackRate = 0.25;
+    v.play();
+    msg.innerHTML = "";
+
+    v.onended = () => {
+      v.srcObject = stream;
+      startListening();
+    };
+  };
+}
+</script>
+</body></html>
